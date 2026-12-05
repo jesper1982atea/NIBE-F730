@@ -1695,7 +1695,7 @@ class Insights:
             result["lead_hours"] = lead
             result["lead_source"] = "learned" if model and model["status"] == "good" else "default"
             result["prices"] = [[t, p] for t, p in prices]
-            result["model"] = {key: model.get(key) for key in ("status", "beta", "lag")} if model else None
+            result["model"] = {key: model.get(key) for key in ("status", "beta", "lag", "normal_rise")} if model else None
             result["sunny_hours"] = None
             result["forecast"] = []
             if config["solar_mode"] != "off" or config["forecast_mode"] != "off":

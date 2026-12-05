@@ -1752,13 +1752,14 @@ class Controller:
                                 "inte längre är varmare än övriga rum.")
             return {"requested": self.manual_fireplace, "already_active": False}
 
-    def fireplace_step(self, entities, now, peers):
+    def fireplace_step(self, entities, now, peers, normal_rise=None):
         # Longer limits are opt-in: quiet sensors and missed reports cannot be distinguished here.
         limit = min(self.config["fireplace_max_age_minutes"], self.config["max_age_minutes"])
         config = {**self.config, "max_age_minutes": limit}
         readings = current_readings(config, entities, now, peers)["rooms"] if config["fireplace_enabled"] else []
         manual = self.manual_fireplace if config["fireplace_enabled"] else None
-        state, status, events = update_fireplace(self.fireplace_state, self.config, readings, now, manual_at=manual)
+        state, status, events = update_fireplace(self.fireplace_state, self.config, readings, now, manual_at=manual,
+                                                  normal_rise=normal_rise)
         if state != self.fireplace_state:
             atomic_json(self.fireplace_path, state)
             for event in events:
@@ -3095,7 +3096,9 @@ class Controller:
                 alarm = pump_alarm(entities, self.config, peers, now)
                 alarm_hold = alarm["active"] is True and alarm["code"] == 229 and not alarm["error"]
                 self.tick_alarm_hold = alarm_hold
-                fireplace = self.fireplace_step(entities, now, peers)
+                model = (schedule or {}).get("model") or {}
+                fireplace = self.fireplace_step(entities, now, peers, model.get("normal_rise"))
+                fireplace["normal_rise"] = model.get("normal_rise")
                 if unavailable:
                     # Do not silently drop a missing controlling room during a pump outage.
                     states = {e["entity_id"]: e for e in entities}

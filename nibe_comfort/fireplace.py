@@ -104,7 +104,7 @@ def summary(state, config, now, phase, message):
                        for e in state["episodes"] if e["rooms"] == sorted(config["fireplace_rooms"])][-5:]}
 
 
-def update(state, config, readings, now, manual_at=None):
+def update(state, config, readings, now, manual_at=None, normal_rise=None):
     """Return a replacement state, UI summary and auditable transitions. No physical commands.
 
     manual_at is when the user reported a fire. It opens an episode at once, and the episode
@@ -187,7 +187,10 @@ def update(state, config, readings, now, manual_at=None):
             hours = (now - baseline["at"]) / 3600
             local = sum(values[e] - baseline["values"][e] for e in rooms) / len(rooms)
             other = sum(values[e] - baseline["values"][e] for e in references) / len(references)
-            suspect = local >= 0.5 and local / hours >= 0.7 and local - other >= 0.5
+            # The comparison rooms may warm too (open plan); then a rise clearly faster than the house
+            # normally manages on the heat pump alone counts as well, as long as the fireplace rooms lead.
+            learned = (normal_rise is not None and local - normal_rise * hours >= 0.5 and local - other >= 0.2)
+            suspect = local >= 0.5 and local / hours >= 0.7 and (local - other >= 0.5 or learned)
             if suspect:
                 if state["candidate"] is None:
                     state["candidate"] = now

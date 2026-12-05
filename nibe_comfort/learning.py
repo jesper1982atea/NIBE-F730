@@ -187,6 +187,39 @@ def fit(indoor, outdoor, offset):
     return best
 
 
+UNEXPLAINED_MIN = 0.3
+UNEXPLAINED_TAIL = 6
+
+
+def unexplained_hours(indoor, outdoor, offset, model):
+    """Hours warmed by heat the model cannot explain (an undetected fire, strong sun), plus the following
+    UNEXPLAINED_TAIL hours while that heat leaves the house again.
+
+    A step counts when the house warmed more than max(UNEXPLAINED_MIN, 3 robust standard deviations)
+    beyond the one-hour prediction. Only warming counts: missing heat is what the model should learn."""
+    if not model:
+        return set()
+    table = build_table(indoor, outdoor, offset)
+    residuals = {}
+    for hour, (ti, to) in table.items():
+        following = table.get(hour + HOUR)
+        u = offset_input(offset, hour, model["lag"])
+        if following is None or u is None:
+            continue
+        residuals[hour + HOUR] = following[0] - step(model["beta"], ti, u, to)
+    if len(residuals) < 24:
+        return set()
+    values = sorted(residuals.values())
+    middle = values[len(values) // 2]
+    spread = sorted(abs(v - middle) for v in values)[len(values) // 2] * 1.4826
+    limit = max(UNEXPLAINED_MIN, middle + 3 * spread)
+    flagged = set()
+    for hour, value in residuals.items():
+        if value > limit:
+            flagged.update(hour + k * HOUR for k in range(UNEXPLAINED_TAIL + 1))
+    return flagged & set(indoor)
+
+
 def describe(beta, lag):
     b0, b1, b2, b3 = beta
     if b1 >= 0:
@@ -207,6 +240,21 @@ def describe(beta, lag):
     }
 
 
+NORMAL_RISE_LIMITS = (0.2, 1.0)
+
+
+def normal_rise(indoor):
+    """95th percentile of the hourly indoor rise (°C/h) outside known extra heat, clamped to NORMAL_RISE_LIMITS.
+
+    The fastest the house usually warms on the heat pump alone; a fireplace room warming much faster
+    than this is a sign of local extra heat. None until there are MIN_HOURS hourly steps."""
+    rises = sorted(indoor[h] - indoor[h - HOUR] for h in indoor if h - HOUR in indoor)
+    if len(rises) < MIN_HOURS:
+        return None
+    value = rises[int(0.95 * (len(rises) - 1))]
+    return round(min(NORMAL_RISE_LIMITS[1], max(NORMAL_RISE_LIMITS[0], value)), 2)
+
+
 def offset_changes(offset):
     hours = sorted(offset)
     return sum(1 for a, b in zip(hours, hours[1:]) if b - a == HOUR and abs(offset[b] - offset[a]) >= 0.5)
@@ -220,12 +268,19 @@ def learn(indoor, outdoor, offset, now):
     shown = f"{days:g}".replace(".", ",")
     result = {"status": "learning", "hours": hours, "days": days, "changes": changes, "needed_hours": GOOD_HOURS,
               "needed_changes": GOOD_CHANGES, "beta": None, "lag": None, "skill": None, "r2": None, "facts": None,
-              "message": ""}
+              "message": "", "unexplained_hours": 0, "normal_rise": normal_rise(indoor)}
     if hours < MIN_HOURS:
         result["message"] = (f"Lär sig: {shown} dygn med mätvärden hittills. Minst 3 dygn behövs innan något kan "
                              "visas, och runt en vecka med några kurvändringar innan förvärmningen räknar själv.")
         return result
     model = fit(indoor, outdoor, offset)
+    flagged = unexplained_hours(indoor, outdoor, offset, model)
+    cleaned = {h: v for h, v in indoor.items() if h not in flagged}
+    if flagged and len(cleaned) >= MIN_HOURS:
+        refit = fit(cleaned, outdoor, offset)
+        if refit and describe(refit["beta"], refit["lag"]):
+            model = refit
+            result.update(unexplained_hours=len(indoor) - len(cleaned), normal_rise=normal_rise(cleaned))
     facts = describe(model["beta"], model["lag"]) if model else None
     if not facts:
         if hours >= GOOD_HOURS and changes >= GOOD_CHANGES:
@@ -254,6 +309,9 @@ def learn(indoor, outdoor, offset, now):
             missing.append("träffsäkerheten är ännu för låg")
         result["message"] = ("Preliminär uppskattning (" + ", ".join(missing) + "). Förvärmningen använder försiktiga "
                              f"standardvärden ({DEFAULT_LEAD} timmar innan) medan mer underlag samlas.")
+    if result["unexplained_hours"]:
+        result["message"] += (f" {result['unexplained_hours']} timmar med oförklarad extravärme (till exempel en "
+                              "missad brasa eller sol) räknas inte in.")
     return result
 
 
