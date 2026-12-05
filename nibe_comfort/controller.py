@@ -102,6 +102,8 @@ DEFAULTS = {
     "radiator_pairs": [],
     # Weather ahead: the forecast this many hours from now moves the curve before the weather arrives.
     "forecast_mode": "off",
+    # Pre-heating in the cheapest hours before an expensive block (learned house model), off/shadow/on.
+    "preheat_plan_mode": "off",
     "forecast_lead_hours": 3.0,
     "forecast_gain": 0.25,
     "forecast_max": 1.5,
@@ -116,7 +118,7 @@ RULE_MODES = ("off", "shadow", "on")
 NEW_RULE_KEYS = ("adaptive_reduction_mode", "auto_base_memory_days", "solar_mode", "solar_power_entity",
                  "solar_power_threshold", "hot_water_habit_mode")
 SOURCE_ENTITIES = ("grid_import_entity", "grid_export_entity", "solar_entity", "battery_discharge_entity", "battery_charge_entity")
-FORECAST_KEYS = ("forecast_mode", "forecast_lead_hours", "forecast_gain", "forecast_max", "expensive_floor")
+FORECAST_KEYS = ("preheat_plan_mode", "forecast_mode", "forecast_lead_hours", "forecast_gain", "forecast_max", "expensive_floor")
 RADIATOR_KEYS = ("radiator_mode", "radiator_pairs", "radiator_close_above", "radiator_open_above",
                  "radiator_closed_setpoint", "radiator_close_minutes")
 AUX_LIMIT_KEYS = ("aux_limit_enabled", "aux_limit_entity", "aux_limit_option", "aux_normal_option",
@@ -264,7 +266,7 @@ def validate(config):
         raise ControlError("Välj Tibber eller Nord Pool som elpriskälla.")
     if result["price_mode"] not in ("absolute", "relative"):
         raise ControlError("Prisnivån måste följa fasta gränser eller dygnets egna priser.")
-    for key in ("adaptive_reduction_mode", "solar_mode", "hot_water_habit_mode", "radiator_mode", "forecast_mode"):
+    for key in ("adaptive_reduction_mode", "solar_mode", "hot_water_habit_mode", "radiator_mode", "forecast_mode", "preheat_plan_mode"):
         if result[key] not in RULE_MODES:
             raise ControlError(f"{key} måste vara av, skugga eller på.")
     for key in ("enabled", "preheat_enabled", "thermostat_control_enabled", "fireplace_enabled",
@@ -2709,7 +2711,8 @@ class Controller:
             schedule = self.preheat_provider(config)
             return {"windows": list(schedule["windows"]), "prices": list(schedule.get("prices") or []),
                     "model": schedule.get("model"), "sunny_hours": schedule.get("sunny_hours"),
-                    "forecast": list(schedule.get("forecast") or [])}
+                    "forecast": list(schedule.get("forecast") or []),
+                    "planned_windows": schedule.get("planned_windows")}
         except Exception as exc:  # optional optimisation: fall back to plain comfort control
             return {"error": str(exc) or type(exc).__name__}
 
@@ -2765,7 +2768,19 @@ class Controller:
         habit = (result.get("hot_water") or {}).get("habit") or {}
         if habit.get("mode") == "shadow" and habit.get("would"):
             found["hot_water"] = (habit["would"], f"Skugga: varmvattnet hade ställts på {habit['would']} ({habit['reason']}).")
-        for key in ("adaptive", "solar", "hot_water", "forecast"):
+        plan = result.get("preheat_plan") or {}
+        if plan.get("mode") == "shadow" and plan.get("planned") is not None:
+            pick = lambda rows: [w for w in rows if w["kind"] == "preheat"]
+            fixed, planned = pick(plan["fixed"]), pick(plan["planned"])
+            moved = [(f, p) for f, p in zip(fixed, planned) if (f["start"], f["end"]) != (p["start"], p["end"])]
+            if moved:
+                f, p = moved[0]
+                clock = lambda t: datetime.fromtimestamp(t).strftime("%H:%M")
+                found["plan"] = (tuple((p["start"], p["end"]) for _, p in moved),
+                                 f"Skugga: planerad förvärmning hade värmt {clock(p['start'])}–{clock(p['end'])} "
+                                 f"(snitt {decimal(p['price'])}) i stället för {clock(f['start'])}–{clock(f['end'])} "
+                                 f"(snitt {decimal(f['price'])}).")
+        for key in ("adaptive", "solar", "hot_water", "forecast", "plan"):
             signature = found[key][0] if key in found else None
             if signature != self.shadow_last.get(key):
                 if signature is not None:
@@ -3145,6 +3160,9 @@ class Controller:
                 result["expensive_starts_at"] = plan.get("expensive_starts_at")
                 self.indoor_samples.append((now, result.pop("indoor_now")))
                 result["preheat"] = preheat
+                result["preheat_plan"] = {"mode": self.config["preheat_plan_mode"],
+                                          "fixed": (schedule or {}).get("windows") or [],
+                                          "planned": (schedule or {}).get("planned_windows")}
                 result.update(readings)
                 vacation = self.vacation_paused()
                 testing_now = bool(self.test and self.test["phase"] in ("running", "restoring"))

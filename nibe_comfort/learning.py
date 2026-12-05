@@ -368,6 +368,47 @@ def preheat_windows(prices, now, lead, degrees, horizon=24 * HOUR):
     return {"windows": windows, "reference": reference, "note": note}
 
 
+PLAN_MAX_GAP = 2 * HOUR
+
+
+def planned_preheat_windows(prices, now, lead, degrees, tau, horizon=24 * HOUR):
+    """Like preheat_windows, but each pre-heating window may end up to PLAN_MAX_GAP before its expensive
+    block when earlier hours are cheaper. The heat banked early leaks out with the house's learned time
+    constant tau (hours), so an earlier window is only chosen when its price divided by the share of heat
+    still left at the block start is lower. Without a time constant the fixed plan is returned."""
+    result = preheat_windows(prices, now, lead, degrees, horizon)
+    if not tau or not result["windows"]:
+        return result
+    slot = min(b[0] - a[0] for a, b in zip(prices, prices[1:]) if b[0] > a[0])
+    windows = result["windows"]
+    planned = []
+    previous_end = now - horizon
+    for index, window in enumerate(windows):
+        if window["kind"] == "coast":
+            planned.append(window)
+            previous_end = window["end"]
+            continue
+        block_start = window["end"]
+        best = None
+        gap = 0
+        while gap <= PLAN_MAX_GAP:
+            end = block_start - gap
+            start = end - (window["end"] - window["start"])
+            inside = [p for t, p in prices if start <= t < end]
+            if start >= previous_end and inside:
+                price = sum(inside) / len(inside)
+                cost = price / math.exp(-gap / HOUR / tau)
+                if best is None or cost < best[0] - 1e-9:
+                    best = (cost, start, end, price)
+            gap += slot
+        if best:
+            planned.append({**window, "start": best[1], "end": best[2], "price": round(best[3], 4)})
+        else:
+            planned.append(window)
+    result["windows"] = [w for w in planned if w["end"] > now]
+    return result
+
+
 def shift_at(windows, stamp):
     for window in windows or []:
         if window["start"] <= stamp < window["end"]:

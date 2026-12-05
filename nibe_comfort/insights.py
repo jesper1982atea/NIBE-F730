@@ -13,7 +13,8 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from controller import SOURCE_ENTITIES, ControlError, alarm_code, atomic_json, alarm_sources, changed_at, control_rooms, current_readings, device_peers, entity_base, fresh_entity, next_step, number, price_contribution, pump_alarm, series_rank, short_date, temperature, text_status, clean_state, decimal, operation_sensors
-from learning import LearningStore, hourly_means, learn, lead_hours, predict, preheat_windows, shift_at
+from learning import (LearningStore, hourly_means, learn, lead_hours, planned_preheat_windows, predict, preheat_windows,
+                      shift_at)
 from energy import CALIBRATION_DAYS, ENERGY_UNITS, ESTIMATE_BASE_KW, ESTIMATE_COMPRESSOR_KW, ESTIMATE_ID, POWER_UNITS, calibrate_compressor, consumption_report, discover_estimate, discover_meter, estimated_power_rows, hourly_energy, meter_error, price_intervals, produced_energy, pump_sources, split_sources
 from auxiliary import heater_entities, heater_report
 from alarm_codes import alarm_info, alarm_label
@@ -1679,7 +1680,7 @@ class Insights:
             number(entity["state"], "Aktuellt elpris")
         key = ("preheat", tuple(control_rooms(config)), config["offset_entity"], config["preheat_degrees"],
                config["price_provider"], config["price_entity"], config["max_age_minutes"],
-               config["solar_mode"], config["forecast_entity"], config["forecast_mode"],
+               config["solar_mode"], config["forecast_entity"], config["forecast_mode"], config["preheat_plan_mode"],
                tuple((e["start"], e["end"]) for e in self.fireplace_intervals()))
 
         def load():
@@ -1691,7 +1692,12 @@ class Insights:
             except Exception:  # the model only tunes the lead time; defaults work without it
                 model = None
             lead = lead_hours(model, config["preheat_degrees"])
-            result = preheat_windows(prices, time.time(), lead, config["preheat_degrees"])
+            tau = ((model or {}).get("facts") or {}).get("time_constant_hours") if model and model["status"] == "good" else None
+            fixed = preheat_windows(prices, time.time(), lead, config["preheat_degrees"])
+            planned = (planned_preheat_windows(prices, time.time(), lead, config["preheat_degrees"], tau)
+                       if config["preheat_plan_mode"] != "off" else fixed)
+            result = planned if config["preheat_plan_mode"] == "on" else fixed
+            result["planned_windows"] = planned["windows"] if config["preheat_plan_mode"] == "shadow" else None
             result["lead_hours"] = lead
             result["lead_source"] = "learned" if model and model["status"] == "good" else "default"
             result["prices"] = [[t, p] for t, p in prices]
