@@ -201,6 +201,9 @@ AUX_OUTAGE_GRACE_SECONDS = 600
 AUX_INDOOR_HYSTERESIS = 0.2
 # A new limit needs this much margin above the hot water guard limits; an active one is lifted at the limit itself.
 AUX_HOT_WATER_HYSTERESIS = 2.0
+# After the hot water guard lifted a limit, the charge must reach this far above the guard limit
+# before the heater is limited again; otherwise it flips every half hour in an expensive afternoon.
+AUX_HOT_WATER_REFILL = 6.0
 HOT_WATER_SENSORS = {"charge": "_hot_water_charging_bt6", "top": "_hot_water_top_bt7"}
 HOT_WATER_LABELS = {"charge": "laddgivaren BT6", "top": "toppen BT7"}
 # Automatic base correction: one curve step per degree of lasting deviation and day. Small
@@ -1600,6 +1603,7 @@ class Controller:
         # Set by the web layer: callable(config) -> {"windows": [...]} for price-based pre-heating.
         self.preheat_provider = None
         self.floor_released = False
+        self.aux_refill = False
         self.preheat_kind = None
         # Set by the web layer: callable(config) -> {"profile": {"weekday-hour": probability}, "days": n}.
         self.habit_provider = None
@@ -2152,13 +2156,24 @@ class Controller:
         elif reason and config["aux_hot_water_guard"]:
             hot_water = self.hot_water_readings(entities, now, peers)
             active = self.aux_limited and self.aux_restore["phase"] in ("lowering", "limited")
-            margin = 0.0 if active else AUX_HOT_WATER_HYSTERESIS
+            top_margin = 0.0 if active else AUX_HOT_WATER_HYSTERESIS
+            margin = AUX_HOT_WATER_REFILL if self.aux_refill and not active else top_margin
             if hot_water["error"]:
                 guard = f"Varmvattnet kan inte läsas ({hot_water['error']}): elpatronen får full effekt."
             elif hot_water["charge"] < config["aux_hot_water_min_charge"] + margin:
                 guard = f"Lite varmvatten kvar (laddgivaren BT6 {hot_water['charge']:.1f} °C): elpatronen får full effekt."
-            elif hot_water["top"] < config["aux_hot_water_min_top"] + margin:
+            elif hot_water["top"] < config["aux_hot_water_min_top"] + top_margin:
                 guard = f"Lite varmvatten kvar (toppen BT7 {hot_water['top']:.1f} °C): elpatronen får full effekt."
+            if guard and not hot_water["error"]:
+                if active:
+                    self.aux_refill = True
+                elif self.aux_refill and margin == AUX_HOT_WATER_REFILL and hot_water["charge"] < config["aux_hot_water_min_charge"] + margin:
+                    guard = (f"Varmvattnet laddas klart (BT6 {hot_water['charge']:.1f} °C, begränsas igen från "
+                             f"{config['aux_hot_water_min_charge'] + AUX_HOT_WATER_REFILL:.1f} °C): elpatronen får full effekt.")
+            elif not guard:
+                self.aux_refill = False
+        if not reason:
+            self.aux_refill = False
         desired = limited if reason and not guard else normal
         report = {"enabled": True, "entity_id": entity_id, "desired": desired, "limited": False,
                   "reason": guard or reason or "inte dyr el", "current": None, "note": None, "error": None, "next_change_at": None,
