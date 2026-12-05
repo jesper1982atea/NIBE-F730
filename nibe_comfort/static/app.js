@@ -682,7 +682,7 @@ function renderRuleStatus() {
   const aheadStep = ahead?.contribution ? `${ahead.applied ? (ahead.contribution > 0 ? "Höjer" : "Sänker") : (ahead.contribution > 0 ? "Hade höjt" : "Hade sänkt")} kurvan ${displayNumber(Math.abs(ahead.contribution))} steg.` : "Ingen ändring.";
   $("forecast-ahead-status").textContent = !aheadMode || aheadMode === "off" || !ahead ? ""
     : ahead.now === null ? `Läge ${RULE_MODES[aheadMode]}. ${ahead.note ?? ""}`
-    : `Läge ${RULE_MODES[aheadMode]}. Prognos ${displayNumber(ahead.now)} °C nu, ${displayNumber(ahead.ahead)} °C om ${displayNumber(ahead.lead_hours)} h. ${aheadStep}${ahead.note ? ` ${ahead.note}` : ""}`;
+    : `Läge ${RULE_MODES[aheadMode]}. ${ahead.feel ? "Upplevd prognos (vind och sol)" : "Prognos"} ${displayNumber(ahead.now)} °C nu, ${displayNumber(ahead.ahead)} °C om ${displayNumber(ahead.lead_hours)} h. ${aheadStep}${ahead.note ? ` ${ahead.note}` : ""}`;
   const habit = lastStatus?.hot_water?.habit;
   const habitMode = settings?.hot_water_habit_mode;
   $("habit-status").textContent = !habitMode || habitMode === "off" || !habit ? ""
@@ -3367,7 +3367,7 @@ const fieldLabels = {
   radiator_mode: "Radiatortermostater", radiator_pairs: "Radiatortermostater och rumsgivare",
   radiator_close_above: "Stryp radiator vid", radiator_open_above: "Öppna radiator vid",
   radiator_closed_setpoint: "Börvärde vid strypning", radiator_close_minutes: "Varmt minst (radiator)",
-  preheat_plan_mode: "Förvärmning billigaste timmarna", forecast_mode: "Väderframförhållning", forecast_lead_hours: "Titta fram", forecast_gain: "Prognospåverkan",
+  preheat_plan_mode: "Förvärmning billigaste timmarna", forecast_mode: "Väderframförhållning", forecast_feel: "Vind och sol i prognosen", forecast_lead_hours: "Titta fram", forecast_gain: "Prognospåverkan",
   forecast_max: "Prognos högst", expensive_floor: "Får bli kallare vid dyr el",
 };
 

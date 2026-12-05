@@ -324,6 +324,26 @@ def habit_profile(store):
     return result
 
 
+# Sun through the windows on a clear day counts as this many degrees warmer outdoors.
+SUN_FEEL_DEGREES = 2.0
+WIND_SHARE = 0.5
+WIND_UNITS = {"km/h": 1.0, "m/s": 3.6, "mph": 1.609344, "kn": 1.852, "ft/s": 1.09728}
+
+
+def felt_temperature(point):
+    """Temperature as the house feels it: half the wind chill (SMHI's formula, from 10 °C and 4.8 km/h; the
+    formula is made for skin, a house loses less to wind) and sun through the windows. Night conditions are
+    named clear-night, so they add nothing."""
+    temp = point["temperature"]
+    felt = temp
+    wind = point.get("wind_speed")
+    if wind is not None and temp <= 10 and wind >= 4.8:
+        v = wind ** 0.16
+        chill = 13.12 + 0.6215 * temp - 11.37 * v + 0.3965 * temp * v
+        felt += WIND_SHARE * min(0.0, chill - temp)
+    return felt + SUN_FEEL_DEGREES * SUN_WEIGHT.get(point.get("condition"), 0.0)
+
+
 def sunny_hours(points, now, hours=12):
     """Weighted sunny forecast hours within the coming hours; None without an hourly forecast."""
     rows = [p for p in points if now - 3600 < p["timestamp"] <= now + hours * 3600]
@@ -1405,6 +1425,7 @@ class Insights:
             points = []
             now = time.time()
             unit = weather["attributes"].get("temperature_unit")
+            wind_factor = WIND_UNITS.get(weather["attributes"].get("wind_speed_unit") or "km/h")
             for row in rows[:72]:
                 try:
                     stamp = datetime.fromisoformat(row["datetime"].replace("Z", "+00:00")).timestamp()
@@ -1413,7 +1434,11 @@ class Insights:
                 if stamp < now - (3600 if forecast_type == "hourly" else 86400):
                     continue
                 temp = temperature({"entity_id": eid, "attributes": {"temperature": row.get("temperature"), "temperature_unit": unit}})
-                points.append({"timestamp": stamp, "temperature": temp, "condition": row.get("condition", "")})
+                wind = row.get("wind_speed")
+                wind = (float(wind) * wind_factor if wind_factor and isinstance(wind, (int, float))
+                        and not isinstance(wind, bool) and 0 <= wind < 500 else None)
+                points.append({"timestamp": stamp, "temperature": temp, "condition": row.get("condition", ""),
+                               "wind_speed": wind})
             if not points:
                 raise ControlError("Väderprognosen innehåller bara gamla tidpunkter.")
             return {
@@ -1680,7 +1705,8 @@ class Insights:
             number(entity["state"], "Aktuellt elpris")
         key = ("preheat", tuple(control_rooms(config)), config["offset_entity"], config["preheat_degrees"],
                config["price_provider"], config["price_entity"], config["max_age_minutes"],
-               config["solar_mode"], config["forecast_entity"], config["forecast_mode"], config["preheat_plan_mode"],
+               config["solar_mode"], config["forecast_entity"], config["forecast_mode"], config.get("forecast_feel"),
+               config["preheat_plan_mode"],
                tuple((e["start"], e["end"]) for e in self.fireplace_intervals()))
 
         def load():
@@ -1711,7 +1737,9 @@ class Insights:
                         if config["solar_mode"] != "off":
                             result["sunny_hours"] = sunny_hours(forecast["points"], time.time())
                         if config["forecast_mode"] != "off":
-                            result["forecast"] = [[p["timestamp"], p["temperature"]] for p in forecast["points"]]
+                            feel = felt_temperature if config.get("forecast_feel") else (lambda p: p["temperature"])
+                            result["forecast"] = [[p["timestamp"], feel(p)] for p in forecast["points"]]
+                            result["forecast_feel"] = bool(config.get("forecast_feel"))
                 except Exception:  # the forecast only trims pre-heating and looks ahead; control works without it
                     result["sunny_hours"], result["forecast"] = None, []
             return result

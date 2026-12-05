@@ -108,6 +108,8 @@ DEFAULTS = {
     # Pre-heating in the cheapest hours before an expensive block (learned house model), off/shadow/on.
     "preheat_plan_mode": "off",
     "forecast_lead_hours": 3.0,
+    # Compare felt temperatures in the forecast: wind chill and sun through the windows (needs forecast_mode).
+    "forecast_feel": False,
     "forecast_gain": 0.25,
     "forecast_max": 1.5,
     # During expensive hours the house may get this many °C below target before heating returns (0 = off).
@@ -121,7 +123,8 @@ RULE_MODES = ("off", "shadow", "on")
 NEW_RULE_KEYS = ("adaptive_reduction_mode", "auto_base_memory_days", "solar_mode", "solar_power_entity",
                  "solar_power_threshold", "hot_water_habit_mode")
 SOURCE_ENTITIES = ("grid_import_entity", "grid_export_entity", "solar_entity", "battery_discharge_entity", "battery_charge_entity")
-FORECAST_KEYS = ("preheat_plan_mode", "forecast_mode", "forecast_lead_hours", "forecast_gain", "forecast_max", "expensive_floor")
+FORECAST_KEYS = ("preheat_plan_mode", "forecast_mode", "forecast_lead_hours", "forecast_gain", "forecast_max", "expensive_floor",
+                 "forecast_feel")
 RADIATOR_KEYS = ("radiator_mode", "radiator_pairs", "radiator_close_above", "radiator_open_above",
                  "radiator_closed_setpoint", "radiator_close_minutes")
 AUX_LIMIT_KEYS = ("aux_limit_enabled", "aux_limit_entity", "aux_limit_option", "aux_normal_option",
@@ -274,7 +277,7 @@ def validate(config):
             raise ControlError(f"{key} måste vara av, skugga eller på.")
     for key in ("enabled", "preheat_enabled", "thermostat_control_enabled", "fireplace_enabled",
                 "auto_base_enabled", "publish_sensors", "skip_silent_rooms", "hot_water_price_enabled",
-                "aux_limit_enabled", "aux_hot_water_guard", "share_usage", "restore_base_on_stop"):
+                "aux_limit_enabled", "aux_hot_water_guard", "share_usage", "restore_base_on_stop", "forecast_feel"):
         if type(result[key]) is not bool:
             raise ControlError(f"{key} måste vara boolesk.")
     for key, (low, high) in LIMITS.items():
@@ -1274,7 +1277,8 @@ def forecast_effect(config, plan, now, level, fireplace_active):
     Both ends come from the same forecast, so a bias between the pump's BT1 and the weather service cancels.
     Colder ahead raises now, warmer ahead lowers now; never a raise during expensive hours or a fire."""
     info = {"mode": config["forecast_mode"], "now": None, "ahead": None, "delta": None, "contribution": 0.0,
-            "lead_hours": config["forecast_lead_hours"], "applied": False, "note": None}
+            "lead_hours": config["forecast_lead_hours"], "applied": False, "note": None,
+            "feel": bool(config["forecast_feel"] and (plan or {}).get("forecast_feel"))}
     if config["forecast_mode"] == "off":
         return info
     points = (plan or {}).get("forecast") or []
@@ -2775,7 +2779,7 @@ class Controller:
             schedule = self.preheat_provider(config)
             return {"windows": list(schedule["windows"]), "prices": list(schedule.get("prices") or []),
                     "model": schedule.get("model"), "sunny_hours": schedule.get("sunny_hours"),
-                    "forecast": list(schedule.get("forecast") or []),
+                    "forecast": list(schedule.get("forecast") or []), "forecast_feel": schedule.get("forecast_feel"),
                     "planned_windows": schedule.get("planned_windows")}
         except Exception as exc:  # optional optimisation: fall back to plain comfort control
             return {"error": str(exc) or type(exc).__name__}
@@ -2785,7 +2789,7 @@ class Controller:
         if not schedule or "error" in schedule:
             return {}
         return {"model": schedule.get("model"), "sunny_hours": schedule.get("sunny_hours"),
-                "forecast": schedule.get("forecast") or [],
+                "forecast": schedule.get("forecast") or [], "forecast_feel": schedule.get("forecast_feel"),
                 "expensive_until": expensive_until(self.config, schedule.get("prices"), now),
                 "expensive_starts_at": next_expensive_start(self.config, schedule.get("prices"), now,
                                                             self.config["hot_water_precharge_minutes"] * 60)}

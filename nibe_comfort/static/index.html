@@ -672,6 +672,8 @@
             <div><label for="forecast_gain">Påverkan · steg/°C</label><input id="forecast_gain" name="forecast_gain" type="number" min="0" max="1" step="0.05" required></div>
             <div><label for="forecast_max">Högst · steg</label><input id="forecast_max" name="forecast_max" type="number" min="0.5" max="3" step="0.1" required></div>
           </div>
+          <label class="toggle"><input type="checkbox" id="forecast_feel"> Räkna med vind och sol</label>
+          <p class="hint">Jämför hur vädret känns för huset i stället för bara termometern: hård vind räknas som kallare (halva vindkylan) och sol på dagen som upp till 2 °C varmare. Ökar vinden höjs kurvan i förväg, väntas sol sänks den i förväg. Kräver att väderframförhållningen är i skugga eller på, och att väderkällan har vind i timprognosen.</p>
           <p class="hint" id="forecast-ahead-status" role="status"></p>
         </section>
 
