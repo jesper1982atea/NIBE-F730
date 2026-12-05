@@ -64,6 +64,9 @@ DEFAULTS = {
     "price_high_percent": 75.0,
     "auto_base_enabled": False,
     "auto_base_limit": 2.0,
+    # When control is switched off or the add-on stops, write the base offset (plus the automatic base
+    # correction) back so a temporary price reduction is not left on the pump.
+    "restore_base_on_stop": False,
     "publish_sensors": False,
     # Anonymous ping {app, random id, version} every 6 h for the installation count; see community.py.
     "share_usage": True,
@@ -271,7 +274,7 @@ def validate(config):
             raise ControlError(f"{key} måste vara av, skugga eller på.")
     for key in ("enabled", "preheat_enabled", "thermostat_control_enabled", "fireplace_enabled",
                 "auto_base_enabled", "publish_sensors", "skip_silent_rooms", "hot_water_price_enabled",
-                "aux_limit_enabled", "aux_hot_water_guard", "share_usage"):
+                "aux_limit_enabled", "aux_hot_water_guard", "share_usage", "restore_base_on_stop"):
         if type(result[key]) is not bool:
             raise ControlError(f"{key} måste vara boolesk.")
     for key, (low, high) in LIMITS.items():
@@ -481,8 +484,8 @@ class HomeAssistant:
                     entity["attributes"]["temperature_unit"] = self._temperature_unit
         return states
 
-    def set_offset(self, entity_id, value):
-        self.request("/services/number/set_value", {"entity_id": entity_id, "value": value}, timeout=SERVICE_TIMEOUT_SECONDS)
+    def set_offset(self, entity_id, value, timeout=SERVICE_TIMEOUT_SECONDS):
+        self.request("/services/number/set_value", {"entity_id": entity_id, "value": value}, timeout=timeout)
 
     def set_thermostat(self, entity_id, value, timeout=SERVICE_TIMEOUT_SECONDS):
         self.request("/services/climate/set_temperature", {"entity_id": entity_id, "temperature": value}, timeout=timeout)
@@ -877,6 +880,19 @@ def next_step(config, current, desired, minimum, step):
     if first > last:
         raise ControlError("Inget giltigt steg finns inom säkerhetsgränserna.")
     nearest = math.floor((desired - minimum) / step + 0.5)
+    return round(minimum + max(first, min(last, nearest)) * step, 6)
+
+
+def rest_offset(config, base_correction, minimum, maximum, step):
+    """Offset to leave on the pump when nothing steers it: base plus automatic correction, on the
+    entity's step grid and inside both the safety limits and the entity's own range."""
+    correction = base_correction if config["auto_base_enabled"] else 0.0
+    low, high = max(config["min_offset"], minimum), min(config["max_offset"], maximum)
+    first = math.ceil((low - minimum) / step - 1e-9)
+    last = math.floor((high - minimum) / step + 1e-9)
+    if first > last:
+        raise ControlError("Inget giltigt grundvärde finns inom säkerhetsgränserna.")
+    nearest = math.floor((config["base_offset"] + correction - minimum) / step + 0.5)
     return round(minimum + max(first, min(last, nearest)) * step, 6)
 
 
@@ -1568,7 +1584,7 @@ class Controller:
                 saved.setdefault("energy_entity", "")
                 saved.setdefault("house_power_entity", "")
                 for key in ("skip_silent_rooms", "price_mode", "price_low_percent", "price_high_percent", "auto_base_enabled",
-                            "auto_base_limit", "publish_sensors", "share_usage", "pause_notify_minutes", "notify_service",
+                            "auto_base_limit", "restore_base_on_stop", "publish_sensors", "share_usage", "pause_notify_minutes", "notify_service",
                             "hot_water_price_enabled", "hot_water_mode_entity", "hot_water_cheap_option",
                             "hot_water_normal_option", *SOURCE_ENTITIES, *AUX_LIMIT_KEYS, *NEW_RULE_KEYS,
                             *RADIATOR_KEYS, *FORECAST_KEYS):
@@ -1799,6 +1815,7 @@ class Controller:
                     states = {e["entity_id"]: e for e in entities}
                     for key in config["room_sensors"]:
                         thermostat_state(config, states, key, time.time(), peers)
+            switched_off = self.config["enabled"] and not config["enabled"] and config["restore_base_on_stop"]
             changes = {key: {"from": self.config[key], "to": value} for key, value in config.items() if value != self.config[key]}
             event_id = self.events.add("settings_attempt", "Begäran att spara inställningar.", changes=changes)
             atomic_json(self.path, config)
@@ -1806,6 +1823,10 @@ class Controller:
                 self.reset_base_correction("Grundvärdet ändrades för hand; den automatiska baskorrigeringen börjar om från 0.")
             if self.aux_limited and (not config["aux_limit_enabled"] or not config["enabled"]):
                 error = self.lift_aux_limit("styrningen stängdes av")
+                if error:
+                    LOG.warning("%s", error)
+            if switched_off:
+                error = self._restore_base({**self.config, "restore_base_on_stop": True}, "styrningen stängdes av")
                 if error:
                     LOG.warning("%s", error)
             self.config = config
@@ -2554,6 +2575,49 @@ class Controller:
             row.update(phase="closed", error=error,
                        message=f"Sänker börvärdet {radiator_fmt(setpoint)} → {radiator_fmt(closed)} °C (rummet {radiator_fmt(room)} °C).")
         return result
+
+    def restore_base_offset(self, reason, timeout=5):
+        """Leave the pump on its base offset, e.g. when the add-on stops. Returns an error text or None."""
+        if not self.lock.acquire(timeout=timeout):
+            return "styrningen är upptagen; kurvförskjutningen lämnades som den var"
+        try:
+            return self._restore_base(self.config, reason, timeout=timeout)
+        finally:
+            self.lock.release()
+
+    def _restore_base(self, config, reason, timeout=SERVICE_TIMEOUT_SECONDS):
+        """Caller holds the lock. Vacation and the pump test hand the pump back themselves."""
+        if not (config["restore_base_on_stop"] and config["enabled"] and config["offset_entity"]):
+            return None
+        if self.vacation or (self.test and self.test["phase"] in ("running", "restoring")):
+            return None
+        try:
+            now = time.time()
+            states = {entity["entity_id"]: entity for entity in self.ha.states()}
+            offset_id = config["offset_entity"]
+            entity = fresh_entity(states, offset_id, config["max_age_minutes"], now, self.peers().get(offset_id, ()))
+            attrs = entity.get("attributes", {})
+            current = number(entity["state"], "Kurvförskjutning")
+            minimum = number(attrs.get("min"), "Entitetens minimum")
+            maximum = number(attrs.get("max"), "Entitetens maximum")
+            step = number(attrs.get("step"), "Entitetens steglängd")
+            if step <= 0 or minimum >= maximum:
+                raise ControlError("Kurvförskjutningens intervall eller steglängd är ogiltig.")
+            value = rest_offset(config, self.base_correction["value"], minimum, maximum, step)
+            if abs(value - current) < 1e-6:
+                self.events.add("rest_offset_kept", f"Kurvförskjutningen står redan på grundvärdet ({reason}).",
+                                entity_id=offset_id, value=current)
+                return None
+            request_id = self.events.add(
+                "rest_offset_attempt", f"Kurvförskjutningen återställs till grundvärdet ({reason}).",
+                entity_id=offset_id, previous=current, value=value)
+            self.ha.set_offset(offset_id, value, timeout=timeout)
+            self.events.add("rest_offset_sent", "Home Assistant accepterade återställningen till grundvärdet.",
+                            request_id=request_id, entity_id=offset_id, value=value)
+            return None
+        except ControlError as exc:
+            self.events.add("rest_offset_failed", f"Kurvförskjutningen kunde inte återställas ({reason}).", error=str(exc))
+            return f"Kurvförskjutningen kunde inte återställas till grundvärdet: {exc}"
 
     def restore_radiators(self, reason, timeout=5):
         """Give every throttled thermostat its previous setpoint back, e.g. when the add-on stops."""

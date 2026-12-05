@@ -720,6 +720,13 @@ def main():
     stop.wait()
     # A stopped add-on must not leave the electric heater limited for the rest of the winter.
     lift_aux_limit(controller, "tillägget stoppas", timeout=10)
+    # Opt-in: a temporary price reduction must not stay on the pump while nothing steers it.
+    try:
+        error = controller.restore_base_offset("tillägget stoppas", timeout=5)
+        if error:
+            LOG.warning("%s", error)
+    except Exception:
+        LOG.exception("Kunde inte återställa kurvförskjutningen")
     # Likewise, a throttled radiator must not stay throttled while nothing watches the room.
     try:
         for error in controller.restore_radiators("tillägget stoppas", timeout=5):

@@ -3337,7 +3337,7 @@ const fieldLabels = {
   price_low: "Lågprisgräns", price_high: "Högprisgräns", cheap_boost: "Höjning vid lågt pris",
   expensive_reduction: "Sänkning vid högt pris", deadband: "Toleransband",
   skip_silent_rooms: "Styr vidare vid tyst givare", price_mode: "Prisnivå", price_low_percent: "Billigt (andel av dygnet)",
-  price_high_percent: "Dyrt (andel av dygnet)", auto_base_enabled: "Automatisk baskorrigering",
+  price_high_percent: "Dyrt (andel av dygnet)", auto_base_enabled: "Automatisk baskorrigering", restore_base_on_stop: "Återgå till grundvärdet vid stopp",
   auto_base_limit: "Gräns för baskorrigering", publish_sensors: "Sensorer i Home Assistant", share_usage: "Anonym användningsstatistik",
   pause_notify_minutes: "Meddela vid paus efter", notify_service: "Notify-tjänst",
   hot_water_price_enabled: "Varmvatten på billig el", hot_water_mode_entity: "Varmvattenläge",

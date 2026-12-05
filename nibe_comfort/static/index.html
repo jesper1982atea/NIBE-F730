@@ -750,6 +750,8 @@
           <label class="toggle"><input type="checkbox" id="auto_base_enabled"> Justera grundvärdet automatiskt</label>
           <p class="hint">Rumsregeln ensam lämnar ofta en kvarstående avvikelse, eftersom pumpen bara tar hela steg och toleransbandet ger noll påverkan. Påslaget flyttas grundvärdet långsamt: en grads bestående avvikelse ger ett steg per dygn, högst gränsen nedan åt vardera hållet. Står still vid förvärmning, kamin, test, semester, larm och vid säkerhetsgränserna. Nollställs när du själv ändrar basförskjutningen.</p>
           <p class="hint" id="auto-base-status" role="status"></p>
+          <label class="toggle"><input type="checkbox" id="restore_base_on_stop"> Återgå till grundvärdet när styrningen stängs av</label>
+          <p class="hint">När du stänger av styrningen eller tillägget stoppas skrivs grundvärdet (med baskorrigeringen) tillbaka till pumpen, så att en tillfällig sänkning vid dyr el inte blir kvar medan ingen styr. Gäller inte under semester eller pumptest, som återställer själva.</p>
           <div class="advanced-grid" id="advanced-fields"></div>
         </details>
       </section>
