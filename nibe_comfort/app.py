@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from controller import ControlError, Controller, HomeAssistant, temperature
 from insights import Insights, control_history
 from energy import change_comparisons, meter_error
-from savings import action_periods
+from savings import action_periods, degree_cost
 from myuplink import MyUplink
 from community import DEFAULT_URL as COMMUNITY_URL, Community, Reporter
 
@@ -417,7 +417,14 @@ def handler_for(controller, api_token=None, insights=None, myuplink=None):
                         } if heater else None),
                         "heater_error": heater_error, "actions": actions, "action_error": action_error,
                         "settings_changes": settings_changes, "settings_error": settings_error,
+                        "degree_cost": None,
                     }
+                    try:
+                        model = insights.house_model(config)
+                        result["degree_cost"] = degree_cost(report["daily"], model.get("indoor") or {},
+                                                            model.get("outdoor") or {}, insights.fireplace_intervals())
+                    except Exception:  # an extra estimate; the savings report must not fail because of it
+                        LOG.exception("Kunde inte uppskatta vad en grad kostar")
                     self.respond(200, result)
                 elif path == "/api/energy":
                     config = controller.settings()

@@ -2435,6 +2435,15 @@ function savingsTable(container, headers, rows) {
   container.replaceChildren(table);
 }
 
+function degreeCostMetric(item, currency) {
+  const cost = item.cost_per_month != null;
+  const how = item.method === "fit"
+    ? `Räknat på ${item.days} dagar: pumpens kWh per dygn mot skillnaden inne–ute (snitt ${displayNumber(item.mean_difference)} °C). Varmvattnet räknas bort.`
+    : `Räknat på ${item.days} dagar med för lika väder för att räkna bort varmvattnet, så se det som en övre gräns.`;
+  return metric({ label: "En grad varmare inne · per månad", value: displayNumber(cost ? item.cost_per_month : item.kwh_per_month),
+    unit: cost ? currency : "kWh", detail: `${cost ? `Cirka ${displayNumber(item.kwh_per_month)} kWh vid periodens snittpris. ` : ""}${how} Dagar med eldning ingår inte. Gäller vid liknande väder.` });
+}
+
 async function refreshSavings() {
   if (savingsBusy) { pendingRefreshes.add("savings"); return; }
   savingsBusy = true;
@@ -2469,6 +2478,7 @@ async function refreshSavings() {
       metric({ label: "Jämförda styrändringar", value: displayNumber(data.actions.observations),
         unit: "tillfällen", detail: "Se kostnad och kWh före/efter för varje tillfälle nedan. Det är observationer, inte en summerad eller bevisad besparing." }),
       metric({ label: "Elpatronens kostnad · ingår i pumpens kostnad", value: heaterCost === null ? null : displayNumber(heaterCost), unit: currency }),
+      ...(data.degree_cost ? [degreeCostMetric(data.degree_cost, currency)] : []),
     );
     $("savings-status").textContent = `Senaste ${days} hela kalenderdagarna. ${data.energy.method === "estimate" ? estimateText(data.energy.meter) : `${data.energy.meter.name}. ${data.energy.method === "power" ? "Pumpens kWh uppskattas från effekthistorik. " : ""}`}${data.energy.price_error || "Kostnad räknad från vald prisgivare."}${data.heater_error ? ` Elpatron: ${data.heater_error}` : data.heater?.price_error ? ` Elpatron: ${data.heater.price_error}` : ""}`;
     $("savings-coverage").textContent = `Pumpens datatäckning: ${totalCoverage} av ${totalHours} timmar med fullständig elmätning, varav ${totalPriceCoverage} timmar även har fullständigt elpris. Dagar med luckor visar bara kompletta timmar, inte noll. Historiken beror på hur länge Home Assistant sparar Recorder-data. I tabellen betyder + lägre kostnad och − högre jämfört med respektive kolumns jämförelse.`;
