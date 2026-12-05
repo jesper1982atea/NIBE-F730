@@ -424,7 +424,7 @@ function renderSettings(formSettings = settings, preserveView = false) {
   renderModeSelects("hot_water", formSettings.hot_water_mode_entity, formSettings.hot_water_cheap_option, formSettings.hot_water_normal_option);
   renderModeSelects("aux", formSettings.aux_limit_entity, formSettings.aux_limit_option, formSettings.aux_normal_option);
   selectOptions("solar_power_entity", (entity) => entity.entity_id.startsWith("sensor.") && ["W", "kW"].includes(entity.unit), formSettings.solar_power_entity);
-  for (const id of ["adaptive_reduction_mode", "solar_mode", "hot_water_habit_mode", "radiator_mode", "forecast_mode"]) $(id).value = formSettings[id];
+  for (const id of ["adaptive_reduction_mode", "solar_mode", "hot_water_habit_mode", "radiator_mode", "forecast_mode", "preheat_plan_mode"]) $(id).value = formSettings[id];
   renderRadiatorPairs(formSettings.radiator_pairs, isTemperature);
   renderModeDiscovery();
   $("price_provider").value = formSettings.price_provider;
@@ -3357,7 +3357,7 @@ const fieldLabels = {
   radiator_mode: "Radiatortermostater", radiator_pairs: "Radiatortermostater och rumsgivare",
   radiator_close_above: "Stryp radiator vid", radiator_open_above: "Öppna radiator vid",
   radiator_closed_setpoint: "Börvärde vid strypning", radiator_close_minutes: "Varmt minst (radiator)",
-  forecast_mode: "Väderframförhållning", forecast_lead_hours: "Titta fram", forecast_gain: "Prognospåverkan",
+  preheat_plan_mode: "Förvärmning billigaste timmarna", forecast_mode: "Väderframförhållning", forecast_lead_hours: "Titta fram", forecast_gain: "Prognospåverkan",
   forecast_max: "Prognos högst", expensive_floor: "Får bli kallare vid dyr el",
 };
 

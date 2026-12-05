@@ -1,5 +1,33 @@
 # Ändringslogg
 
+## 0.2.68
+
+- Väderframförhållning (av från början, med skuggläge). Comfort jämför
+  prognosen nu med prognosen 3 timmar fram och höjer kurvan i förväg när
+  det väntas bli kallare, eller sänker den när det väntas bli varmare
+  (0,25 steg per grad, högst 1,5 steg). Vid dyr el och medan kaminen
+  brinner höjer den aldrig.
+- Lägsta gräns vid dyr el (*Får bli kallare vid dyr el*, 0 = av). Inom
+  gränsen behålls sänkningen vid dyr el och värmen höjs inte; under
+  gränsen styr Comfort som vanligt tills rummen är 0,2 °C över den.
+- Prognoskortet säger inte längre att prognosen aldrig styr värmen.
+- Kaminen upptäcks även i öppen planlösning. Husmodellen lär sig hur fort
+  huset normalt värms av pumpen (högst 0,2–1,0 °C/h); värms kaminrummen
+  minst 0,5 °C fortare än så och leder övriga rum räknas det som extravärme,
+  även när jämförelserummen också blir varmare.
+- Husmodellen räknar inte in timmar med oförklarad extravärme (till exempel
+  en missad brasa eller sol) och sex timmar efteråt.
+- Baskorrigeringen lär inte av att det är mer än 1 °C för varmt (nästan
+  alltid okänd värme) och står still medan en brasa misstänks och sex timmar
+  efter att den tagit slut. För kallt räknas som tidigare.
+- Elpatronen: när varmvattenskyddet har släppt begränsningen laddas
+  varmvattnet klart (laddgivaren minst 6 °C över gränsen) innan elpatronen
+  begränsas igen, i stället för att växla fram och tillbaka.
+- Ingen förvärmning när huset redan är varmare än förvärmningsmålet.
+- Förvärmning de billigaste timmarna (av från början, med skuggläge): med en
+  bra husmodell får förvärmningen sluta upp till två timmar före dyrperioden
+  när de timmarna är billigare.
+
 ## 0.2.67
 
 - Kompressordiagnostiken analyserar även larm där automatisk kvittering
@@ -35,15 +63,6 @@
 
 ## 0.2.63
 
-- Väderframförhållning (av från början, med skuggläge). Comfort jämför
-  prognosen nu med prognosen 3 timmar fram och höjer kurvan i förväg när
-  det väntas bli kallare, eller sänker den när det väntas bli varmare
-  (0,25 steg per grad, högst 1,5 steg). Vid dyr el och medan kaminen
-  brinner höjer den aldrig.
-- Lägsta gräns vid dyr el (*Får bli kallare vid dyr el*, 0 = av). Inom
-  gränsen behålls sänkningen vid dyr el och värmen höjs inte; under
-  gränsen styr Comfort som vanligt tills rummen är 0,2 °C över den.
-- Prognoskortet säger inte längre att prognosen aldrig styr värmen.
 - Radiatortermostater styrda av rumsgivare (av från början, med skuggläge).
   En smart radiatortermostat mäter vid elementet och visar ofta fel. Nu
   kan du para ihop den med en rumsgivare i samma rum: är rummet minst
