@@ -2772,8 +2772,10 @@ class Controller:
                 self.shadow_last[key] = signature
         return [message for _, message in found.values()]
 
-    def preheat(self, now, schedule):
-        """Active pre-heating window. Any problem means no shift: normal comfort control continues."""
+    def preheat(self, now, schedule, indoor=None):
+        """Active pre-heating window. Any problem means no shift: normal comfort control continues.
+
+        indoor: the latest control average; a house already warmer than the pre-heating target skips it."""
         result = {"shift": 0.0, "kind": None, "until": None, "note": None}
         if not self.config["preheat_enabled"]:
             windows = []
@@ -2789,6 +2791,10 @@ class Controller:
             if window["start"] <= now < window["end"]:
                 result.update(shift=window["shift"], kind=window["kind"], until=window["end"])
                 break
+        if (result["kind"] == "preheat" and indoor is not None
+                and indoor >= self.config["target_temperature"] + result["shift"]):
+            result.update(shift=0.0, kind=None, until=None,
+                          note="Huset är redan varmare än förvärmningsmålet; ingen förvärmning behövs.")
         if result["kind"] != self.preheat_kind:
             labels = {"preheat": "Förvärmning startad före dyrt elpris.", "coast": "Dyrt elpris: huset får bli lite svalare.",
                       None: "Förvärmning/sparläge avslutat; vanlig måltemperatur gäller."}
@@ -3119,7 +3125,8 @@ class Controller:
                         number(price["state"], "Aktuellt elpris")
                     except ControlError as exc:
                         schedule = {"error": str(exc)}
-                preheat = self.preheat(now, schedule)
+                recent = [v for t, v in self.indoor_samples if now - SMOOTHING_SECONDS < t < now]
+                preheat = self.preheat(now, schedule, sum(recent) / len(recent) if recent else None)
                 states = {entity["entity_id"]: entity for entity in entities}
                 rooms = tuple(indoor_reading(self.config, lambda key: fresh_entity(
                     states, key, self.config["max_age_minutes"], now, peers.get(key, ())))["rooms"])
