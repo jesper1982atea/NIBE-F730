@@ -1,5 +1,23 @@
 # Ändringslogg
 
+## 0.2.69
+
+Tre idéer lånade från [NibePilot](https://github.com/fpow1/nibepilot) (MIT).
+
+- *Återgå till grundvärdet när styrningen stängs av* (av från början, under
+  Säkerhet och finjustering). När styrningen stängs av eller tillägget
+  stoppas skrivs grundvärdet (med baskorrigeringen) tillbaka till pumpen,
+  så att en tillfällig sänkning vid dyr el inte blir kvar medan ingen styr.
+  Gäller inte under semester eller pumptest, som återställer själva.
+- Besparingskalkylen visar *En grad varmare inne · per månad*: pumpens kWh
+  per dygn mot skillnaden inne–ute, så att varmvattnet räknas bort. Dagar
+  med eldning och ofullständig mätning ingår inte. Är vädret för jämnt
+  visas kvoten som en övre gräns.
+- Väderframförhållningen kan *räkna med vind och sol* (av från början).
+  Prognosen jämförs då som upplevd temperatur: halva vindkylan vid hård
+  vind och upp till 2 °C för sol dagtid. Ökar vinden höjs kurvan i förväg,
+  väntas sol sänks den. Följer regelns läge av, skugga eller på.
+
 ## 0.2.68
 
 - Väderframförhållning (av från början, med skuggläge). Comfort jämför
