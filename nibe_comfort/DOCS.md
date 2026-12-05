@@ -691,6 +691,26 @@ begäranden, även om fler än 100 händelser har loggats. Historik innan
 tillägget började logga kan inte återskapas. Om loggen inte kan läsas
 visas ett uttryckligt fel; temperaturhistoriken behålls utan markeringar.
 
+### Väderframförhållning och lägsta gräns vid dyr el
+
+Huset reagerar först några timmar efter en kurvändring, och pumpens kurva
+följer bara utetemperaturen just nu. **Väderframförhållning** (av, skugga
+eller på) jämför prognosen nu med prognosen *Titta fram* timmar senare
+(standard 3 h). Väntas det bli kallare höjs kurvan redan nu, väntas det bli
+varmare sänks den: *Påverkan* steg per grad (standard 0,25, alltså +1 steg
+när det väntas bli 4 °C kallare), högst *Högst* steg (standard 1,5). Båda
+värdena tas ur samma prognos, så en skillnad mellan pumpens BT1 och
+vädertjänsten spelar ingen roll. Vid dyr el och medan kaminen brinner höjer
+regeln aldrig, den får bara sänka. Saknas en timprognos gör regeln ingenting.
+*Skugga* ändrar ingenting och skriver i händelseloggen vad den hade gjort.
+
+**Får bli kallare vid dyr el** (under Elpris, 0 = av) anger hur många grader
+under målet rummen får gå när elen är dyr. Inom gränsen behålls sänkningen
+vid högt pris och rumsregeln höjer inte värmen. Under gränsen styr Comfort
+som vanligt igen tills rummen är 0,2 °C över gränsen. Utan inställningen tas
+sänkningen bort så fort rummen är utanför toleransen. Tänk på att
+elpatronbegränsningens *Släpp begränsning under målet* är en egen gräns.
+
 ### Värmeplan · väder och elpris
 
 **Tillåten kurvförskjutning** finns direkt i inställningarna. Du kan ändra

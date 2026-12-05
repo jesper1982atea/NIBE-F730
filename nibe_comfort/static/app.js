@@ -424,7 +424,7 @@ function renderSettings(formSettings = settings, preserveView = false) {
   renderModeSelects("hot_water", formSettings.hot_water_mode_entity, formSettings.hot_water_cheap_option, formSettings.hot_water_normal_option);
   renderModeSelects("aux", formSettings.aux_limit_entity, formSettings.aux_limit_option, formSettings.aux_normal_option);
   selectOptions("solar_power_entity", (entity) => entity.entity_id.startsWith("sensor.") && ["W", "kW"].includes(entity.unit), formSettings.solar_power_entity);
-  for (const id of ["adaptive_reduction_mode", "solar_mode", "hot_water_habit_mode", "radiator_mode"]) $(id).value = formSettings[id];
+  for (const id of ["adaptive_reduction_mode", "solar_mode", "hot_water_habit_mode", "radiator_mode", "forecast_mode"]) $(id).value = formSettings[id];
   renderRadiatorPairs(formSettings.radiator_pairs, isTemperature);
   renderModeDiscovery();
   $("price_provider").value = formSettings.price_provider;
@@ -677,6 +677,12 @@ function renderRuleStatus() {
   $("solar-status").textContent = !solarMode || solarMode === "off" || !solar ? ""
     : solar.note ? solar.note
     : `Läge ${RULE_MODES[solarMode]}. Solceller ${solar.power ?? "—"} W${solar.rising === null ? "" : `, rummen ${solar.rising >= 0 ? "+" : ""}${displayNumber(solar.rising)} °C/h`}. ${sunNow} ${sunAhead}`;
+  const ahead = lastStatus?.forecast;
+  const aheadMode = settings?.forecast_mode;
+  const aheadStep = ahead?.contribution ? `${ahead.applied ? (ahead.contribution > 0 ? "Höjer" : "Sänker") : (ahead.contribution > 0 ? "Hade höjt" : "Hade sänkt")} kurvan ${displayNumber(Math.abs(ahead.contribution))} steg.` : "Ingen ändring.";
+  $("forecast-ahead-status").textContent = !aheadMode || aheadMode === "off" || !ahead ? ""
+    : ahead.now === null ? `Läge ${RULE_MODES[aheadMode]}. ${ahead.note ?? ""}`
+    : `Läge ${RULE_MODES[aheadMode]}. Prognos ${displayNumber(ahead.now)} °C nu, ${displayNumber(ahead.ahead)} °C om ${displayNumber(ahead.lead_hours)} h. ${aheadStep}${ahead.note ? ` ${ahead.note}` : ""}`;
   const habit = lastStatus?.hot_water?.habit;
   const habitMode = settings?.hot_water_habit_mode;
   $("habit-status").textContent = !habitMode || habitMode === "off" || !habit ? ""
@@ -1412,7 +1418,7 @@ async function refreshStatus() {
       const shift = state.target_shift ? `${state.target_shift > 0 ? "Förvärmer före dyrt elpris" : "Dyrt elpris"}: målet är tillfälligt ${displayNumber(settings.target_temperature + state.target_shift)} °C. ` : "";
       const note = state.preheat?.note ? `${state.preheat.note} ` : "";
       const smoothed = typeof state.indoor_smoothed === "number" ? `Rumsregeln använder timmedel ${displayNumber(state.indoor_smoothed)} °C; aktuell temperatur visas ovan. ` : "";
-      $("explanation").textContent = `${shift}${note}${smoothed}Bas${c.base_correction ? ` + auto (${displayNumber(c.base_correction)})` : ""} + rum (${displayNumber(c.room)}) + väder (${displayNumber(c.weather)}) + elpris (${displayNumber(c.price)}) + kamin (${displayNumber(c.fireplace ?? 0)}) → begränsat mål ${displayNumber(state.desired_offset)}. Nästa steg anpassas till pumpens steglängd och dina gränser.`;
+      $("explanation").textContent = `${shift}${note}${smoothed}Bas${c.base_correction ? ` + auto (${displayNumber(c.base_correction)})` : ""} + rum (${displayNumber(c.room)}) + väder (${displayNumber(c.weather)}) + elpris (${displayNumber(c.price)}) + kamin (${displayNumber(c.fireplace ?? 0)})${c.forecast ? ` + prognos (${displayNumber(c.forecast)})` : ""} → begränsat mål ${displayNumber(state.desired_offset)}. Nästa steg anpassas till pumpens steglängd och dina gränser.`;
     } else {
       $("explanation").textContent = "Inget aktuellt förslag. Kontrollera inställningarna och statusmeddelandet.";
     }
@@ -2507,7 +2513,7 @@ async function refreshSavings() {
         const unit = item.unit || (item.kind === "offset" ? "steg" : "°C");
         const change = `${displayNumber(item.previous)} → ${displayNumber(item.value)} ${unit}`;
         const factors = item.contributions ? Object.entries({
-          room: "rum", weather: "väder", price: "pris", fireplace: "kamin", base_correction: "baskorrigering",
+          room: "rum", weather: "väder", price: "pris", fireplace: "kamin", forecast: "prognos", base_correction: "baskorrigering",
         }).filter(([key]) => item.contributions[key] != null && item.contributions[key] !== 0)
           .map(([key, label]) => `${label} ${displayNumber(item.contributions[key])}`).join(", ") : "";
         const context = [
@@ -3351,6 +3357,8 @@ const fieldLabels = {
   radiator_mode: "Radiatortermostater", radiator_pairs: "Radiatortermostater och rumsgivare",
   radiator_close_above: "Stryp radiator vid", radiator_open_above: "Öppna radiator vid",
   radiator_closed_setpoint: "Börvärde vid strypning", radiator_close_minutes: "Varmt minst (radiator)",
+  forecast_mode: "Väderframförhållning", forecast_lead_hours: "Titta fram", forecast_gain: "Prognospåverkan",
+  forecast_max: "Prognos högst", expensive_floor: "Får bli kallare vid dyr el",
 };
 
 function logValue(value) {
@@ -3373,7 +3381,7 @@ function renderEvents() {
     const data = event.details;
     const lines = [];
     for (const [key, change] of Object.entries(data.changes || {})) lines.push(`${fieldLabels[key] || key}: ${logValue(change.from)} → ${logValue(change.to)}`);
-    if (event.kind === "write_attempt") lines.push(`Förskjutning ${data.previous} → ${data.value}. Rum ${displayNumber(data.indoor)} °C${data.indoor_smoothed != null ? ` (timmedel ${displayNumber(data.indoor_smoothed)} °C)` : ""}, mål ${displayNumber(data.target_temperature)} °C. Rumspåverkan ${displayNumber(data.contributions.room)}, väder ${displayNumber(data.contributions.weather)}, pris ${displayNumber(data.contributions.price)}.${data.adaptive_reduction != null ? ` Behovsanpassad sänkning ${displayNumber(data.adaptive_reduction)} steg.` : ""}${data.target_shift ? ` Mål tillfälligt ${data.target_shift > 0 ? "+" : ""}${displayNumber(data.target_shift)}° (${[data.preheat === "preheat" ? "förvärmning" : data.preheat === "coast" ? "dyrt elpris" : "", data.solar ? "solvärme" : ""].filter(Boolean).join(", ")}).` : ""}`);
+    if (event.kind === "write_attempt") lines.push(`Förskjutning ${data.previous} → ${data.value}. Rum ${displayNumber(data.indoor)} °C${data.indoor_smoothed != null ? ` (timmedel ${displayNumber(data.indoor_smoothed)} °C)` : ""}, mål ${displayNumber(data.target_temperature)} °C. Rumspåverkan ${displayNumber(data.contributions.room)}, väder ${displayNumber(data.contributions.weather)}, pris ${displayNumber(data.contributions.price)}${data.contributions.forecast ? `, prognos ${displayNumber(data.contributions.forecast)}` : ""}.${data.adaptive_reduction != null ? ` Behovsanpassad sänkning ${displayNumber(data.adaptive_reduction)} steg.` : ""}${data.target_shift ? ` Mål tillfälligt ${data.target_shift > 0 ? "+" : ""}${displayNumber(data.target_shift)}° (${[data.preheat === "preheat" ? "förvärmning" : data.preheat === "coast" ? "dyrt elpris" : "", data.solar ? "solvärme" : ""].filter(Boolean).join(", ")}).` : ""}`);
     if (data.requested !== undefined) lines.push(`Begärt: ${data.requested}. Återläst: ${data.observed}.`);
     if (event.kind === "test_write") lines.push(`Förskjutning ${data.previous} → ${data.value} i ${data.restore_after_minutes} minuter.`);
     if (event.kind === "test_restore") lines.push(`Tillbaka till ${data.value}.`);

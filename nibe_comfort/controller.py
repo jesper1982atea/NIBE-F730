@@ -100,6 +100,13 @@ DEFAULTS = {
     # Radiator thermostats steered by a separate room sensor in the same room (see radiators.py).
     "radiator_mode": "off",
     "radiator_pairs": [],
+    # Weather ahead: the forecast this many hours from now moves the curve before the weather arrives.
+    "forecast_mode": "off",
+    "forecast_lead_hours": 3.0,
+    "forecast_gain": 0.25,
+    "forecast_max": 1.5,
+    # During expensive hours the house may get this many °C below target before heating returns (0 = off).
+    "expensive_floor": 0.0,
     "radiator_close_above": 0.8,
     "radiator_open_above": 0.2,
     "radiator_closed_setpoint": 16.0,
@@ -109,6 +116,7 @@ RULE_MODES = ("off", "shadow", "on")
 NEW_RULE_KEYS = ("adaptive_reduction_mode", "auto_base_memory_days", "solar_mode", "solar_power_entity",
                  "solar_power_threshold", "hot_water_habit_mode")
 SOURCE_ENTITIES = ("grid_import_entity", "grid_export_entity", "solar_entity", "battery_discharge_entity", "battery_charge_entity")
+FORECAST_KEYS = ("forecast_mode", "forecast_lead_hours", "forecast_gain", "forecast_max", "expensive_floor")
 RADIATOR_KEYS = ("radiator_mode", "radiator_pairs", "radiator_close_above", "radiator_open_above",
                  "radiator_closed_setpoint", "radiator_close_minutes")
 AUX_LIMIT_KEYS = ("aux_limit_enabled", "aux_limit_entity", "aux_limit_option", "aux_normal_option",
@@ -123,6 +131,10 @@ LIMITS = {
     "deadband": (0, 2),
     "weather_gain": (0, 0.5),
     "weather_reference": (-30, 30),
+    "forecast_lead_hours": (1, 6),
+    "forecast_gain": (0, 1),
+    "forecast_max": (0.5, 3),
+    "expensive_floor": (0, 3),
     "price_low": (-10000, 10000),
     "price_high": (-10000, 10000),
     "cheap_boost": (0, 3),
@@ -244,7 +256,7 @@ def validate(config):
         raise ControlError("Välj Tibber eller Nord Pool som elpriskälla.")
     if result["price_mode"] not in ("absolute", "relative"):
         raise ControlError("Prisnivån måste följa fasta gränser eller dygnets egna priser.")
-    for key in ("adaptive_reduction_mode", "solar_mode", "hot_water_habit_mode", "radiator_mode"):
+    for key in ("adaptive_reduction_mode", "solar_mode", "hot_water_habit_mode", "radiator_mode", "forecast_mode"):
         if result[key] not in RULE_MODES:
             raise ControlError(f"{key} måste vara av, skugga eller på.")
     for key in ("enabled", "preheat_enabled", "thermostat_control_enabled", "fireplace_enabled",
@@ -368,6 +380,8 @@ def validate(config):
         raise ControlError("Välj utomhusgivare för elpatronens köldgräns.")
     if result["adaptive_reduction_mode"] != "off" and not (result["price_entity"] and result["outdoor_entity"]):
         raise ControlError("Behovsanpassad sänkning behöver elprisgivare och utomhusgivare.")
+    if result["expensive_floor"] and not result["price_entity"]:
+        raise ControlError("Välj elprisgivare för lägsta gräns vid dyr el.")
     if result["solar_mode"] != "off" and not result["solar_power_entity"]:
         raise ControlError("Välj solcellernas effektgivare (W) för solstyrningen, eller stäng av den.")
     if result["hot_water_habit_mode"] != "off" and not result["hot_water_price_enabled"]:
@@ -1216,13 +1230,54 @@ def next_expensive_start(config, prices, now, horizon):
     return None
 
 
+FLOOR_HYSTERESIS = 0.2
+
+
+def forecast_temperature(points, stamp):
+    """Forecast temperature at stamp, linear between the hourly points; None outside the forecast."""
+    rows = sorted((float(t), float(v)) for t, v in points or () if v is not None)
+    for (t0, v0), (t1, v1) in zip(rows, rows[1:]):
+        if t0 <= stamp <= t1:
+            return v0 if t1 == t0 else v0 + (v1 - v0) * (stamp - t0) / (t1 - t0)
+    return None
+
+
+def forecast_effect(config, plan, now, level, fireplace_active):
+    """Curve change from the forecast lead_hours ahead compared with the forecast now.
+
+    Both ends come from the same forecast, so a bias between the pump's BT1 and the weather service cancels.
+    Colder ahead raises now, warmer ahead lowers now; never a raise during expensive hours or a fire."""
+    info = {"mode": config["forecast_mode"], "now": None, "ahead": None, "delta": None, "contribution": 0.0,
+            "lead_hours": config["forecast_lead_hours"], "applied": False, "note": None}
+    if config["forecast_mode"] == "off":
+        return info
+    points = (plan or {}).get("forecast") or []
+    current = forecast_temperature(points, now)
+    ahead = forecast_temperature(points, now + config["forecast_lead_hours"] * 3600)
+    if current is None or ahead is None:
+        info["note"] = "Väderprognosen saknas eller räcker inte så långt fram; väderframförhållningen gör inget just nu."
+        return info
+    delta = current - ahead
+    limit = config["forecast_max"]
+    contribution = max(-limit, min(limit, delta * config["forecast_gain"]))
+    if level == "expensive" and contribution > 0:
+        contribution, info["note"] = 0.0, "Kallare väder väntas, men elen är dyr: ingen höjning nu."
+    elif fireplace_active and contribution > 0:
+        contribution, info["note"] = 0.0, "Kallare väder väntas, men kaminen värmer: ingen höjning nu."
+    info.update(now=round(current, 1), ahead=round(ahead, 1), delta=round(delta, 2),
+                contribution=round(contribution, 2), applied=config["forecast_mode"] == "on")
+    return info
+
+
 def evaluate(config, entities, now, peers=None, target_shift=0.0, fireplace_active=False, indoor_samples=(),
-             base_correction=0.0, plan=None):
+             base_correction=0.0, plan=None, floor_released=False):
     """target_shift: temporary change of the wanted temperature (pre-heating), applied through the room rule.
 
     indoor_samples: earlier (time, value) control averages; the room rule then uses their mean
     together with the current reading instead of the current reading alone.
     base_correction: learned long-term addition to the base offset (automatic base correction).
+    floor_released: the lowest limit during expensive hours was passed earlier and the house has not yet
+    come back FLOOR_HYSTERESIS above it.
     """
     states = {entity["entity_id"]: entity for entity in entities}
     peers = peers or {}
@@ -1265,9 +1320,24 @@ def evaluate(config, entities, now, peers=None, target_shift=0.0, fireplace_acti
             price_error = str(exc)
     if price_rule:
         price_adjustment = price_contribution(config, price, error, rank)
+    level = price_level(config, price, rank) if price is not None else None
+    floor = {"limit": None, "holding": False, "released": False}
+    if config["expensive_floor"] and level == "expensive":
+        limit = config["target_temperature"] - config["expensive_floor"]
+        holding = indoor >= limit + (FLOOR_HYSTERESIS if floor_released else 0) - 1e-9
+        floor = {"limit": round(limit, 2), "holding": holding, "released": not holding}
+        if holding:
+            # Within the allowed drop: keep the reduction and do not heat up while electricity is expensive.
+            if price_rule:
+                price_adjustment = -config["expensive_reduction"]
+            room_adjustment = min(0, room_adjustment)
     if solar["applied"] and solar["sunny_ahead"] and price_adjustment > 0:
         price_adjustment = max(0.0, price_adjustment - SUN_AHEAD_DROP)
     fireplace_adjustment = fireplace_contribution(config, indoor_now, fireplace_active)
+    forecast = forecast_effect(config, plan, now, level, fireplace_active)
+    if floor["holding"]:
+        forecast["contribution"] = min(0.0, forecast["contribution"])
+    forecast_adjustment = forecast["contribution"] if forecast["applied"] else 0
     base_correction = round(base_correction, 3) + 0.0 if config["auto_base_enabled"] else 0.0
     adaptive = None
     if config["adaptive_reduction_mode"] != "off" and price_adjustment < 0:
@@ -1280,7 +1350,7 @@ def evaluate(config, entities, now, peers=None, target_shift=0.0, fireplace_acti
         if adaptive["applied"] and adaptive["reduction"] is not None and adaptive["note"] is None:
             price_adjustment = -min(-price_adjustment, adaptive["reduction"])
     desired = (config["base_offset"] + base_correction + room_adjustment + weather_adjustment
-               + price_adjustment + fireplace_adjustment)
+               + price_adjustment + fireplace_adjustment + forecast_adjustment)
     requested = desired
     desired = max(config["min_offset"], min(config["max_offset"], desired))
     result = {
@@ -1292,8 +1362,9 @@ def evaluate(config, entities, now, peers=None, target_shift=0.0, fireplace_acti
         "indoor_rooms": reading["rooms"], "skipped_rooms": reading["skipped"], "indoor_fallback": reading["fallback"],
         "contributions": {"room": round(room_adjustment, 2), "weather": round(weather_adjustment, 2),
                           "price": price_adjustment, "fireplace": fireplace_adjustment,
+                          "forecast": forecast_adjustment,
                           "base_correction": base_correction},
-        "adaptive_reduction": adaptive, "solar": solar,
+        "adaptive_reduction": adaptive, "solar": solar, "forecast": forecast, "expensive_floor": floor,
         "desired_offset": round(desired, 3), "current_offset": None,
         "next_offset": None, "writable": False,
         "control_limit": (
@@ -1490,7 +1561,7 @@ class Controller:
                             "auto_base_limit", "publish_sensors", "share_usage", "pause_notify_minutes", "notify_service",
                             "hot_water_price_enabled", "hot_water_mode_entity", "hot_water_cheap_option",
                             "hot_water_normal_option", *SOURCE_ENTITIES, *AUX_LIMIT_KEYS, *NEW_RULE_KEYS,
-                            *RADIATOR_KEYS):
+                            *RADIATOR_KEYS, *FORECAST_KEYS):
                     saved.setdefault(key, copy.deepcopy(DEFAULTS[key]))
             self.config = validate(saved)
         self.events = EventLog(Path(data_dir) / "events.sqlite")
@@ -1523,6 +1594,7 @@ class Controller:
         self.data_dir = str(data_dir)
         # Set by the web layer: callable(config) -> {"windows": [...]} for price-based pre-heating.
         self.preheat_provider = None
+        self.floor_released = False
         self.preheat_kind = None
         # Set by the web layer: callable(config) -> {"profile": {"weekday-hour": probability}, "days": n}.
         self.habit_provider = None
@@ -2598,13 +2670,15 @@ class Controller:
         with self.lock:
             config = copy.deepcopy(self.config)
         needed = (config["preheat_enabled"] or config["adaptive_reduction_mode"] != "off" or config["solar_mode"] != "off"
+                  or config["forecast_mode"] != "off"
                   or (config["hot_water_price_enabled"] and config["hot_water_precharge_minutes"] > 0))
         if not needed or not self.preheat_provider:
             return None
         try:
             schedule = self.preheat_provider(config)
             return {"windows": list(schedule["windows"]), "prices": list(schedule.get("prices") or []),
-                    "model": schedule.get("model"), "sunny_hours": schedule.get("sunny_hours")}
+                    "model": schedule.get("model"), "sunny_hours": schedule.get("sunny_hours"),
+                    "forecast": list(schedule.get("forecast") or [])}
         except Exception as exc:  # optional optimisation: fall back to plain comfort control
             return {"error": str(exc) or type(exc).__name__}
 
@@ -2613,6 +2687,7 @@ class Controller:
         if not schedule or "error" in schedule:
             return {}
         return {"model": schedule.get("model"), "sunny_hours": schedule.get("sunny_hours"),
+                "forecast": schedule.get("forecast") or [],
                 "expensive_until": expensive_until(self.config, schedule.get("prices"), now),
                 "expensive_starts_at": next_expensive_start(self.config, schedule.get("prices"), now,
                                                             self.config["hot_water_precharge_minutes"] * 60)}
@@ -2650,10 +2725,16 @@ class Controller:
                              f"minskats {decimal(SUN_AHEAD_DROP)}")
             if parts:
                 found["solar"] = (tuple(parts), "Skugga: " + "; ".join(parts) + ".")
+        ahead = result.get("forecast") or {}
+        if ahead.get("mode") == "shadow" and ahead.get("note") is None and abs(ahead.get("contribution") or 0) >= 0.25:
+            step = round(ahead["contribution"] * 4) / 4
+            direction = "höjt" if step > 0 else "sänkt"
+            found["forecast"] = (step, f"Skugga: väderprognosen ({decimal(ahead['now'])} °C nu, {decimal(ahead['ahead'])} °C om "
+                                       f"{decimal(ahead['lead_hours'])} h) hade {direction} kurvan {decimal(abs(step))} steg i förväg.")
         habit = (result.get("hot_water") or {}).get("habit") or {}
         if habit.get("mode") == "shadow" and habit.get("would"):
             found["hot_water"] = (habit["would"], f"Skugga: varmvattnet hade ställts på {habit['would']} ({habit['reason']}).")
-        for key in ("adaptive", "solar", "hot_water"):
+        for key in ("adaptive", "solar", "hot_water", "forecast"):
             signature = found[key][0] if key in found else None
             if signature != self.shadow_last.get(key):
                 if signature is not None:
@@ -3018,7 +3099,9 @@ class Controller:
                 plan = self.control_plan(now, schedule)
                 result = evaluate(self.config, entities, now, peers, preheat["shift"],
                                   fireplace_active=fireplace["phase"] == "active", indoor_samples=self.indoor_samples,
-                                  base_correction=self.base_correction["value"], plan=plan)
+                                  base_correction=self.base_correction["value"], plan=plan,
+                                  floor_released=self.floor_released)
+                self.floor_released = result["expensive_floor"]["released"]
                 result["expensive_starts_at"] = plan.get("expensive_starts_at")
                 self.indoor_samples.append((now, result.pop("indoor_now")))
                 result["preheat"] = preheat

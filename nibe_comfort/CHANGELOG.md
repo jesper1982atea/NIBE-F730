@@ -35,6 +35,15 @@
 
 ## 0.2.63
 
+- Väderframförhållning (av från början, med skuggläge). Comfort jämför
+  prognosen nu med prognosen 3 timmar fram och höjer kurvan i förväg när
+  det väntas bli kallare, eller sänker den när det väntas bli varmare
+  (0,25 steg per grad, högst 1,5 steg). Vid dyr el och medan kaminen
+  brinner höjer den aldrig.
+- Lägsta gräns vid dyr el (*Får bli kallare vid dyr el*, 0 = av). Inom
+  gränsen behålls sänkningen vid dyr el och värmen höjs inte; under
+  gränsen styr Comfort som vanligt tills rummen är 0,2 °C över den.
+- Prognoskortet säger inte längre att prognosen aldrig styr värmen.
 - Radiatortermostater styrda av rumsgivare (av från början, med skuggläge).
   En smart radiatortermostat mäter vid elementet och visar ofta fel. Nu
   kan du para ihop den med en rumsgivare i samma rum: är rummet minst

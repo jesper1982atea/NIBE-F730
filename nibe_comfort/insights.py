@@ -1418,7 +1418,7 @@ class Insights:
             return {
                 "entity_id": eid, "name": weather["attributes"].get("friendly_name", eid),
                 "type": forecast_type, "points": points, "fetched_at": now,
-                "note": "Prognosen visas som beslutsstöd. Den ändrar inte värmestyrningen; väderpåverkan använder fortfarande NIBEs aktuella utetemperatur.",
+                "note": "Prognosen visas som beslutsstöd. Den styr bara värmen om väderframförhållningen är påslagen.",
             }
         return self.cached(("forecast", configured), 1800, load)
 
@@ -1679,7 +1679,7 @@ class Insights:
             number(entity["state"], "Aktuellt elpris")
         key = ("preheat", tuple(control_rooms(config)), config["offset_entity"], config["preheat_degrees"],
                config["price_provider"], config["price_entity"], config["max_age_minutes"],
-               config["solar_mode"], config["forecast_entity"],
+               config["solar_mode"], config["forecast_entity"], config["forecast_mode"],
                tuple((e["start"], e["end"]) for e in self.fireplace_intervals()))
 
         def load():
@@ -1697,13 +1697,17 @@ class Insights:
             result["prices"] = [[t, p] for t, p in prices]
             result["model"] = {key: model.get(key) for key in ("status", "beta", "lag")} if model else None
             result["sunny_hours"] = None
-            if config["solar_mode"] != "off":
+            result["forecast"] = []
+            if config["solar_mode"] != "off" or config["forecast_mode"] != "off":
                 try:
                     forecast = self.forecast(config["forecast_entity"])
                     if forecast["type"] == "hourly":
-                        result["sunny_hours"] = sunny_hours(forecast["points"], time.time())
-                except Exception:  # the forecast only trims pre-heating; control works without it
-                    result["sunny_hours"] = None
+                        if config["solar_mode"] != "off":
+                            result["sunny_hours"] = sunny_hours(forecast["points"], time.time())
+                        if config["forecast_mode"] != "off":
+                            result["forecast"] = [[p["timestamp"], p["temperature"]] for p in forecast["points"]]
+                except Exception:  # the forecast only trims pre-heating and looks ahead; control works without it
+                    result["sunny_hours"], result["forecast"] = None, []
             return result
         return self.cached(key, 900, load)
 

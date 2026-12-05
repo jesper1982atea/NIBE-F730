@@ -466,6 +466,14 @@ async function dashboardChecks() {
   assert.equal(await climateInput.count(), 1);
   assert.match(await climateInput.locator("..").textContent(), /22,2 °C/);
   await climateInput.check();
+  assert.equal(await page.locator("#forecast_mode").inputValue(), "off", "Forecast rule loads off");
+  assert.equal(await page.locator("#forecast_lead_hours").inputValue(), "3");
+  assert.equal(await page.locator("#expensive_floor").inputValue(), "0");
+  await page.evaluate(() => {
+    document.getElementById("forecast_mode").value = "shadow";
+    document.getElementById("expensive_floor").value = "1";
+    for (const id of ["forecast_mode", "expensive_floor"]) document.getElementById(id).dispatchEvent(new Event("change", { bubbles: true }));
+  });
   await page.locator("#save").click();
   await page.waitForFunction(() => document.getElementById("notice").textContent.includes("sparade"));
   await page.waitForFunction(() => document.querySelectorAll("#temperature-chart path").length === 2);
@@ -473,6 +481,10 @@ async function dashboardChecks() {
   assert.equal(settings.price_entity, price);
   assert.equal(settings.weather_gain, 0);
   assert.equal(settings.expensive_reduction, 0);
+  assert.equal(settings.forecast_mode, "shadow", "Forecast mode is saved");
+  assert.equal(settings.expensive_floor, 1, "Expensive floor is saved");
+  assert.equal(settings.forecast_gain, 0.25);
+
   assert.equal(settings.preheat_enabled, false);
   assert.ok(settings.room_sensors.includes(thermostat));
   assert.equal(writes, 1);

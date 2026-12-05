@@ -663,6 +663,15 @@
           <div id="forecast-chart" class="chart" role="img" aria-label="Prognos för utetemperaturen"></div>
           <div id="forecast-points" class="forecast-list"></div>
           <p id="forecast-note" class="hint"></p>
+          <h3>Väderframförhållning</h3>
+          <p class="hint">Huset reagerar först några timmar efter en kurvändring. Framförhållningen jämför prognosen nu med prognosen längre fram: väntas det bli kallare höjs kurvan redan nu, väntas det bli varmare sänks den. Vid dyr el och medan kaminen brinner höjer den aldrig, bara sänker. <em>Skugga</em> ändrar ingenting och skriver i händelseloggen vad den hade gjort.</p>
+          <div class="field-pair">
+            <div><label for="forecast_mode">Väderframförhållning</label><select id="forecast_mode" name="forecast_mode"><option value="off">Av</option><option value="shadow">Skugga · visa bara vad den hade gjort</option><option value="on">På</option></select></div>
+            <div><label for="forecast_lead_hours">Titta fram · timmar</label><input id="forecast_lead_hours" name="forecast_lead_hours" type="number" min="1" max="6" step="0.5" required></div>
+            <div><label for="forecast_gain">Påverkan · steg/°C</label><input id="forecast_gain" name="forecast_gain" type="number" min="0" max="1" step="0.05" required></div>
+            <div><label for="forecast_max">Högst · steg</label><input id="forecast_max" name="forecast_max" type="number" min="0.5" max="3" step="0.1" required></div>
+          </div>
+          <p class="hint" id="forecast-ahead-status" role="status"></p>
         </section>
 
         <section class="card">
@@ -710,6 +719,9 @@
             <div><label for="cheap_boost">Höjning vid lågt pris · steg</label><input id="cheap_boost" name="cheap_boost" type="number" min="0" max="3" step="0.1" required></div>
             <div><label for="expensive_reduction">Sänkning vid högt pris · steg</label><input id="expensive_reduction" name="expensive_reduction" type="number" min="0" max="3" step="0.1" required></div>
           </div>
+          <label for="expensive_floor">Får bli kallare vid dyr el · °C under målet</label>
+          <input id="expensive_floor" name="expensive_floor" type="number" min="0" max="3" step="0.1" required>
+          <p class="hint">0 = av. Annars behålls sänkningen vid dyr el och värmen höjs inte förrän rummen är så här mycket under målet; först då styr rumsregeln som vanligt igen, tills rummen är 0,2 °C över gränsen. Utan gränsen tas sänkningen bort redan utanför toleransen.</p>
           <p class="hint">Prisgränser anges i givarens enhet, utan omräkning. Steg är kurvförskjutning, inte grader inne. Regeln får inte förstärka en temperaturavvikelse utanför toleransen mot det mål som gäller just då, inklusive eventuell förvärmning.</p>
           <label for="adaptive_reduction_mode">Behovsanpassad sänkning vid dyr el</label>
           <select id="adaptive_reduction_mode" name="adaptive_reduction_mode"><option value="off">Av</option><option value="shadow">Skugga · visa bara vad den hade gjort</option><option value="on">På</option></select>
