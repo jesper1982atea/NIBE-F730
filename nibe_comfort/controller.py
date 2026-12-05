@@ -208,6 +208,11 @@ HOT_WATER_LABELS = {"charge": "laddgivaren BT6", "top": "toppen BT7"}
 AUTO_BASE_RATE = 1 / 86400
 AUTO_BASE_NOISE = 0.1
 AUTO_BASE_MAX_GAP = 600
+# Far too warm is almost always heat Comfort does not know about (an undetected fire, strong sun):
+# the base correction does not learn from it. Too cold still counts in full.
+AUTO_BASE_WARM_OUTLIER = 1.0
+# The house keeps giving off stored heat for hours after a fire; the base stands still meanwhile.
+AUTO_BASE_FIRE_GRACE = 6 * 3600
 AUTO_BASE_SAVE_SECONDS = 600
 # Adaptive price reduction: the largest reduction (in these steps, at most the configured one) for
 # which the learned house model keeps the two coldest controlling rooms above target minus tolerance
@@ -1825,7 +1830,8 @@ class Controller:
         solar = result.get("solar") or {}
         if solar.get("applied") and (solar.get("power") or 0) >= self.config["solar_power_threshold"]:
             eligible = False
-        if self.config["auto_base_enabled"] and eligible and previous is not None:
+        outlier = result["error"] < -AUTO_BASE_WARM_OUTLIER
+        if self.config["auto_base_enabled"] and eligible and previous is not None and not outlier:
             error = result["error"]
             limit_hit = bool(result["control_limit"]) and ((result["control_limit"]["direction"] == "upper") == (error > 0))
             if abs(error) >= AUTO_BASE_NOISE and not limit_hit:
@@ -1836,7 +1842,16 @@ class Controller:
                 atomic_json(self.base_path, self.base_correction)
                 self.base_saved_at = now
         return {"enabled": self.config["auto_base_enabled"], "value": round(value, 3) + 0.0, "limit": limit,
-                "memory_days": memory}
+                "memory_days": memory, "outlier": outlier}
+
+    def fire_allows_base(self, phase, now):
+        """False while a fire is suspected or confirmed, and for AUTO_BASE_FIRE_GRACE after it ended."""
+        if phase in ("active", "candidate"):
+            if phase == "active":
+                self.fire_seen_at = now
+            return False
+        seen = getattr(self, "fire_seen_at", None)
+        return seen is None or now - seen > AUTO_BASE_FIRE_GRACE
 
     def room_sensor_warnings(self, result):
         names = {room["entity_id"]: room.get("name") or room["entity_id"] for room in result.get("rooms") or []}
@@ -3111,7 +3126,7 @@ class Controller:
                 result["base_correction"] = self.base_step(
                     result, now, self.config["enabled"] and result["writable"]
                     and not (testing_now or vacation or alarm["active"] is True)
-                    and not preheat["kind"] and fireplace["phase"] != "active"
+                    and not preheat["kind"] and self.fire_allows_base(fireplace["phase"], now)
                     and not result["indoor_fallback"] and not result["skipped_rooms"])
                 result["room_sensor_warnings"] = self.room_sensor_warnings(result)
                 result["warnings"] = self.warnings(result)
