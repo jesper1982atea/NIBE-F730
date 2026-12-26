@@ -1,5 +1,14 @@
 # Ändringslogg
 
+## 0.2.70
+
+- Översikten har ett nytt kort, *Värmens elkostnad*: vad värme och
+  varmvatten kostade de senaste 7 hela dagarna jämfört med veckan före,
+  hur stor del elpatronen stod för, vad tidpunkten gav jämfört med
+  dygnets snittpris och förbrukningen i kWh. Samma data som
+  Besparingskalkylen (30 dagar), som länkas för detaljer per dag. Kortet
+  döljs när det saknas kostnadsdata.
+
 ## 0.2.69
 
 Tre idéer lånade från [NibePilot](https://github.com/fpow1/nibepilot) (MIT).

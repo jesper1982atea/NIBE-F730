@@ -2444,6 +2444,73 @@ function degreeCostMetric(item, currency) {
     unit: cost ? currency : "kWh", detail: `${cost ? `Cirka ${displayNumber(item.kwh_per_month)} kWh vid periodens snittpris. ` : ""}${how} Dagar med eldning ingår inte. Gäller vid liknande väder.` });
 }
 
+// Översiktens veckokort: de senaste 7 hela dagarna mot de 7 dagarna före, ur samma 30-dagarsrapport som Besparingskalkylen.
+let weekCostBusy = false, weekCostAt = 0;
+function weekCostSummary(data) {
+  const days = (data?.energy?.daily || []).slice().sort((a, b) => String(a.period).localeCompare(String(b.period)));
+  const last = days.slice(-7), prev = days.length >= 14 ? days.slice(-14, -7) : [];
+  const total = (items, key) => items.some((item) => typeof item[key] === "number")
+    ? items.reduce((sum, item) => sum + (typeof item[key] === "number" ? item[key] : 0), 0) : null;
+  const heaterByDay = new Map((data?.heater?.daily || []).map((item) => [item.period, item]));
+  const heater = total(last.map((item) => heaterByDay.get(item.period) || {}), "cost");
+  const shifts = last.filter((item) => item.price_shift && typeof item.price_shift.difference === "number");
+  const cost = total(last, "cost"), prevCost = prev.every((item) => typeof item.cost === "number") ? total(prev, "cost") : null;
+  const hours = last.reduce((sum, item) => sum + (item.complete_hours || 0), 0);
+  const allHours = last.reduce((sum, item) => sum + (item.total_hours || 0), 0);
+  return {
+    days: last.length, from: last[0]?.period ?? null, to: last.at(-1)?.period ?? null,
+    cost, prevCost, kwh: total(last, "kwh"), prevKwh: prev.length ? total(prev, "kwh") : null,
+    change: cost !== null && prevCost ? (cost - prevCost) / prevCost * 100 : null,
+    heater, heaterShare: heater !== null && cost ? heater / cost * 100 : null,
+    shift: shifts.length ? shifts.reduce((sum, item) => sum + item.price_shift.difference, 0) : null,
+    coverage: allHours ? hours / allHours : null,
+    estimate: data?.energy?.method === "estimate", currency: data?.energy?.currency || "kr",
+  };
+}
+
+function wholeKronor(value) {
+  return typeof value === "number" ? Math.round(value).toLocaleString("sv-SE") : "—";
+}
+
+function renderWeekCost(data) {
+  const w = weekCostSummary(data);
+  const card = $("week-cost-card");
+  if (!w.days || w.cost === null) { card.hidden = true; return; }
+  const currency = w.currency === "SEK" ? "kr" : w.currency;
+  const pct = (value) => `${value > 0 ? "+" : value < 0 ? "−" : "±"}${Math.abs(Math.round(value))} %`;
+  $("week-cost-title").textContent = w.days === 7 ? "Senaste 7 dagarna" : `Senaste ${w.days} dagarna`;
+  $("week-cost-metrics").replaceChildren(
+    metric({ label: "Kostnad för värme och varmvatten", value: wholeKronor(w.cost), unit: currency,
+      detail: w.prevCost !== null ? `Veckan före: ${wholeKronor(w.prevCost)} ${currency} (${pct(w.change)})` : "Ingen hel vecka före att jämföra med." }),
+    metric({ label: "Varav elpatronen", value: w.heater === null ? null : wholeKronor(w.heater), unit: currency,
+      detail: w.heaterShare !== null ? `${Math.round(w.heaterShare)} % av kostnaden` : "" }),
+    metric({ label: w.shift === null ? "Tidsstyrningen" : w.shift >= 0 ? "Billigare tack vare tidpunkten" : "Dyrare på grund av tidpunkten",
+      value: w.shift === null ? null : wholeKronor(Math.abs(w.shift)), unit: currency,
+      detail: "Jämfört med om samma el hade köpts till dygnets snittpris." }),
+    metric({ label: "Elförbrukning", value: w.kwh === null ? null : wholeKronor(w.kwh), unit: "kWh",
+      detail: w.prevKwh !== null ? `Veckan före: ${wholeKronor(w.prevKwh)} kWh` : "" }),
+  );
+  const parts = [];
+  if (w.from && w.to) parts.push(`${savingsDate(w.from)} – ${savingsDate(w.to).replace(/\.$/, "")}.`);
+  if (w.estimate) parts.push("Pumpen saknar elmätare, så förbrukningen är uppskattad från kompressorns drifttid och elpatronens effekt.");
+  if (w.coverage !== null && w.coverage < 0.95) parts.push(`Mätdata finns för ${Math.round(w.coverage * 100)} % av timmarna; kostnaden gäller bara dem.`);
+  $("week-cost-note").textContent = parts.join(" ");
+  card.hidden = false;
+}
+
+async function refreshWeekCost(force = false) {
+  if (weekCostBusy || (!force && Date.now() - weekCostAt < 3000000)) return;
+  weekCostBusy = true;
+  try {
+    renderWeekCost(await api("savings?days=30", { timeoutMs: 60000 }));
+    weekCostAt = Date.now();
+  } catch {
+    $("week-cost-card").hidden = true;
+  } finally {
+    weekCostBusy = false;
+  }
+}
+
 async function refreshSavings() {
   if (savingsBusy) { pendingRefreshes.add("savings"); return; }
   savingsBusy = true;
@@ -2453,6 +2520,7 @@ async function refreshSavings() {
   try {
     const data = await api(`savings?days=${encodeURIComponent(days)}`, { timeoutMs: 60000 });
     if ($("savings-days").value !== days) { pendingRefreshes.add("savings"); return; }
+    if (days === "30") { renderWeekCost(data); weekCostAt = Date.now(); }
     const dailyHeater = new Map((data.heater?.daily || []).map((item) => [item.period, item]));
     const monthlyHeater = new Map((data.heater?.monthly || []).map((item) => [item.period, item]));
     const dailyActions = new Map(data.actions.daily.map((item) => [item.period, item]));
@@ -3799,6 +3867,7 @@ async function init() {
   void refreshLearning();
   void refreshEnergy();
   void refreshSavings();
+  window.setTimeout(() => void refreshWeekCost(), 90000);
   void refreshAuxiliary(); void refreshSources();
   void refreshFireplaceSavings();
   window.setInterval(refreshFireplaceSavings, 3600000);
@@ -3811,6 +3880,7 @@ async function init() {
   window.setInterval(refreshCompressorDiagnostics, 300000);
   window.setInterval(refreshEnergy, 300000);
   window.setInterval(refreshSavings, 900000);
+  window.setInterval(refreshWeekCost, 600000);
   window.setInterval(refreshAuxiliary, 120000);
   window.setInterval(refreshSources, 300000);
   window.setInterval(refreshForecast, 1800000);
