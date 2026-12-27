@@ -1,6 +1,7 @@
 name: Checks
 on:
   push:
+    branches-ignore: [stats]
   pull_request:
 permissions:
   contents: read
@@ -8,11 +9,11 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - run: python -m unittest discover -s nibe_comfort/tests -v
@@ -20,4 +21,5 @@ jobs:
       - run: node nibe_comfort/tests/test_discovery_ui.cjs
       - run: node nibe_comfort/tests/test_hot_water_monitor_ui.cjs
       - run: node nibe_comfort/tests/test_room_cards_ui.cjs
+      - run: node nibe_comfort/tests/test_week_cost_ui.cjs
       - run: docker build --tag nibe-comfort:test nibe_comfort
