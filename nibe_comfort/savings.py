@@ -119,7 +119,7 @@ def degree_cost(daily, indoor, outdoor, fires=(), month_days=30):
     days = []
     for item in daily:
         diffs = pairs.get(item["period"], [])
-        if item["kwh"] is None or item["complete_hours"] < 20 or len(diffs) < 12 or item["period"] in fire_days:
+        if item.get("kwh") is None or item.get("complete_hours", 0) < 20 or len(diffs) < 12 or item["period"] in fire_days:
             continue
         diff = sum(diffs) / len(diffs)
         if diff < 5:  # mild days: hot water dominates and the house barely needs heat
